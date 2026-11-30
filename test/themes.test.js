@@ -63,11 +63,11 @@ test('themes: both implement the interface and are found from lib/sound-themes',
   assert.ok(!r.els['#snd-menu'].innerHTML.includes('data-snd-theme="bad"'));
 });
 
-test('themes: default is Classic, choice persists, unknown stored theme falls back to Classic', () => {
+test('themes: default is Techno, choice persists, unknown stored theme falls back to Classic', () => {
   let r = rig();
-  assert.strictEqual(r.run('sndTheme().id'), 'classic');
+  assert.strictEqual(r.run('sndTheme().id'), 'techno');
   unlock(r);
-  assert.strictEqual(r.run('sndActive.id'), 'classic');
+  assert.strictEqual(r.run('sndActive.id'), 'techno');
   pickTheme(r, 'jazz');
   assert.strictEqual(r.saved().theme, 'jazz');
   r = rig({ theme: 'jazz', tempo: 100 });
@@ -78,7 +78,7 @@ test('themes: default is Classic, choice persists, unknown stored theme falls ba
   unlock(r);
   assert.strictEqual(r.run('sndActive.id'), 'classic');
   r = rig({ muted: true, volume: 20, enabled: { error: false } });  // settings from before themes still load
-  assert.strictEqual(r.run('sndTheme().id'), 'classic');
+  assert.strictEqual(r.run('sndTheme().id'), 'techno');
   assert.strictEqual(r.run('snd.volume'), 20);
   assert.strictEqual(r.run('snd.enabled.error'), false);
   assert.strictEqual(r.run('snd.tempo'), 92);
@@ -88,7 +88,7 @@ test('menu: drums box and tempo slider only with Jazz; theme picker always; swit
   const r = rig();
   const html = () => r.els['#snd-menu'].innerHTML;
   assert.ok(html().includes('data-snd-theme="classic"') && html().includes('data-snd-theme="jazz"'));
-  assert.ok(/data-snd-theme="classic" checked/.test(html()));
+  assert.ok(/data-snd-theme="techno" checked/.test(html()));
   assert.ok(!html().includes('data-snd="drums"') && !html().includes('data-snd-tempo'), 'hidden in Classic');
   for (const k of ['activity', 'done', 'input', 'error', 'alert', 'session']) assert.ok(html().includes('data-snd="' + k + '"'));
   pickTheme(r, 'jazz');
@@ -150,7 +150,7 @@ test('switching before audio is unlocked just remembers the choice', () => {
 // ---- Classic: the first version's sounds exactly ----
 const approx = (a, b) => Math.abs(a - b) < 1e-6;
 test('classic: voices match the first version (blip, arpeggio, ding-dong, bwomp, chime, whoosh)', () => {
-  const r = rig(); unlock(r);
+  const r = rig({ theme: 'classic' }); unlock(r);
   const play = code => { const from = r.oscs.length; r.run(code); return r.oscs.slice(from); };
   const freqs = os => os.map(o => Math.round(o.frequency.f * 100) / 100);
   const types = os => os.map(o => o.type);
@@ -172,7 +172,7 @@ test('classic: voices match the first version (blip, arpeggio, ding-dong, bwomp,
 });
 
 test('classic: throttle (bursts merge, 4 blips/sec) and the 30s needs-input limit still apply through the page script', () => {
-  const r = rig(); unlock(r);
+  const r = rig({ theme: 'classic' }); unlock(r);
   const ticks = [];
   r.run('globalThis.__now = 0; Date.now = () => globalThis.__now');
   const state = (n, extra) => ({ entries: Array.from({ length: n }, (_, i) => ({ id: 'e' + extra + i, provider: 'claude', status: 'ok', station: 'shell', label: 'Bash', startedAt: 1 })), sessions: [] });
@@ -207,7 +207,7 @@ test('shared controls work for both themes: mute, volume, M key target, per-even
     assert.strictEqual(r.saved().enabled.done, false);
   }
   // disabled kinds are dropped before they reach a theme
-  const r = rig(); unlock(r);
+  const r = rig({ theme: 'classic' }); unlock(r);
   r.fire('#snd-menu', 'change', { target: { dataset: { snd: 'error' }, checked: false } });
   const n = r.oscs.length;
   r.ctx.__ev = [{ type: 'error', core: 'codex' }];
