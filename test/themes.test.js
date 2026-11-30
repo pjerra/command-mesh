@@ -46,14 +46,14 @@ const unlock = r => r.run('sndUnlock()');
 const pickTheme = (r, id) => r.fire('#snd-menu', 'change', { target: { dataset: { sndTheme: id }, checked: true } });
 
 test('themes: both implement the interface and are found from lib/sound-themes', () => {
-  assert.deepStrictEqual(client.themeFiles, ['classic.client.js', 'jazz.client.js', 'techno.client.js']);
+  assert.deepStrictEqual(client.themeFiles, ['classic.client.js', 'jazz.client.js', 'techno-lite.client.js', 'techno.client.js']);
   const r = rig();
-  for (const id of ['classic', 'jazz', 'techno']) {
-    r.run('sndTheme_ = SND_THEMES.' + id);
+  for (const id of ['classic', 'jazz', 'techno', 'techno-lite']) {
+    r.run('sndTheme_ = SND_THEMES[' + JSON.stringify(id) + ']');
     for (const f of ['onActivity', 'onDone', 'onNeedsInput', 'onError', 'onAlert', 'onNewSession', 'start', 'stop']) assert.strictEqual(r.run('typeof sndTheme_.' + f), 'function', id + '.' + f);
     assert.strictEqual(r.run('sndTheme_.id'), id);
   }
-  assert.deepStrictEqual(JSON.parse(r.run('JSON.stringify(sndThemeList().map(t => t.name))')), ['Classic', 'Jazz', 'Techno']);
+  assert.deepStrictEqual(JSON.parse(r.run('JSON.stringify(sndThemeList().map(t => t.name))')), ['Classic', 'Jazz', 'Techno', 'Techno Lite']);
   // a theme missing a method is refused; a complete one (a "third theme") shows up in the menu
   assert.strictEqual(r.run("sndRegister({ id: 'bad', name: 'Bad', start() {} })"), false);
   const fn = '() => {}';
