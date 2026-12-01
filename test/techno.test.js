@@ -23,14 +23,15 @@ function rig(stored) {
   });
   const node = () => ({ connect(to) { this.to = to; }, disconnect() { this.gone = true; },
     gain: param(), frequency: param(), detune: param(), Q: param(), threshold: param(), knee: param(), ratio: param(), attack: param(), release: param() });
+  let cost = 0; // seconds of audio-clock time one node creation costs (0 = instant)
   class AC {
     constructor() { this.currentTime = 0; this.state = 'running'; this.sampleRate = 8000; this.destination = {}; }
-    createGain() { const g = node(); gains.push(g); return g; }
-    createDynamicsCompressor() { return node(); }
-    createBiquadFilter() { return node(); }
+    createGain() { const g = node(); this.currentTime += cost; gains.push(g); return g; }
+    createDynamicsCompressor() { this.currentTime += cost; return node(); }
+    createBiquadFilter() { this.currentTime += cost; return node(); }
     createBuffer(ch) { return { channels: ch, getChannelData: () => new Float32Array(8) }; }
-    createBufferSource() { const n = node(); n.stops = []; n.start = t => { n.t = t; }; n.stop = t => { n.stops.push(t); n.end = t; }; bufs.push(n); return n; }
-    createOscillator() { const n = node(); n.stops = []; n.type = 'sine'; n.start = t => { n.t = t; }; n.stop = t => { n.stops.push(t); n.end = t; }; oscs.push(n); return n; }
+    createBufferSource() { const self = this, n = node(); self.currentTime += cost; n.stops = []; n.start = t => { n.t = t; n.at = self.currentTime; }; n.stop = t => { n.stops.push(t); n.end = t; }; bufs.push(n); return n; }
+    createOscillator() { const self = this, n = node(); self.currentTime += cost; n.stops = []; n.type = 'sine'; n.start = t => { n.t = t; n.at = self.currentTime; }; n.stop = t => { n.stops.push(t); n.end = t; }; oscs.push(n); return n; }
     resume() { this.state = 'running'; }
   }
   const timers = new Map(); let seq = 0;
@@ -48,7 +49,7 @@ function rig(stored) {
   const run = code => vm.runInContext(code, ctx);
   const at = ms => { ctx.__ms = ms; run('sndCtx.currentTime = ' + ms / 1000); };
   const tick = () => { for (const f of [...timers.values()]) f(); };
-  return { run, at, tick, oscs, bufs, gains, timers, els, ctx };
+  return { run, at, tick, oscs, bufs, gains, timers, els, ctx, setCost: ms => { cost = ms / 1000; } };
 }
 
 const STEP = 60 / 128 / 4;
@@ -86,16 +87,16 @@ test('techno: a late scheduler callback skips the missed steps instead of playin
   r.run("SND_THEMES.techno.onDone('claude')");
   const qStep = r.run('tecQueue.length && tecQueue[0].step');
   const beforeOsc = r.oscs.length, beforeBuf = r.bufs.length;
-  const now = SPEED(800);
-  // The tab was busy: currentTime jumped 600 ms past the timer, far beyond the 120 ms lookahead.
-  r.at(800); r.tick();
+  const now = SPEED(790), margin = r.run('TEC_MARGIN');
+  // The tab was busy: currentTime jumped 590 ms past the timer, far beyond the 120 ms lookahead.
+  r.at(790); r.tick();
   const newOsc = r.oscs.slice(beforeOsc), newBuf = r.bufs.slice(beforeBuf);
-  assert.ok(qStep < Math.ceil((now - 0.005 - t0) / STEP), 'the queued event really was for a missed step');
+  const first = Math.ceil((now + margin - t0) / STEP - 1e-9), horizon = now + 0.12;
+  assert.ok(qStep < first, 'the queued event really was for a missed step');
   assert.ok(newOsc.length + newBuf.length > 0);
   assert.ok(newOsc.every(o => o.t >= now - 1e-9), 'no note is scheduled in the past');
   assert.ok(onGrid([...newOsc, ...newBuf], t0), 'the catch-up stays on the grid');
   // Only the steps still in the window played: the missed pattern and the missed event are gone.
-  const first = Math.ceil((now - 0.005 - t0) / STEP), horizon = now + 0.12;
   let expectedNotes = 0;
   for (let s = first; t0 + s * STEP < horizon; s++) {
     expectedNotes += (s % 4 === 0 ? 1 : 0) + (s % 4 === 2 ? 1 : 0);
@@ -120,6 +121,7 @@ test('techno: a callback that lands just past a grid step starts nothing before 
     const fresh = [...r.oscs.slice(oscN), ...r.bufs.slice(bufN)];
     total += fresh.length;
     assert.ok(fresh.every(s => s.t >= before - 1e-9), 'no note starts before the tick that scheduled it (' + ms + ' ms)');
+    assert.ok(fresh.every(s => s.t >= s.at - 1e-9), 'no note is handed a start time the clock has passed (' + ms + ' ms)');
     assert.ok(onGrid(fresh, t0), 'every note stays on the grid (' + ms + ' ms)');
   }
   assert.ok(total > 10);
@@ -140,6 +142,32 @@ test('techno: a suspension the scheduler sees first still wakes when the context
   assert.strictEqual(r.run('tecHushed'), false);
   assert.notStrictEqual(r.run('tecTimer'), null);
   assert.strictEqual(r.timers.size, 1, 'exactly one scheduler');
+});
+
+test('techno: a step too close to build before its grid time is skipped, not started late', () => {
+  const r = rig();
+  r.run('sndUnlock()');
+  r.at(0); r.tick();
+  const t0 = r.run('tecT0');
+  const oscN = r.oscs.length, bufN = r.bufs.length;
+  // Step 4 (kick + lead) is 1.2 ms away: closer than the scheduling margin, so it must be skipped.
+  r.at((t0 + 4 * STEP) * 1000 - 1.2); r.tick();
+  const started = [...r.oscs.slice(oscN), ...r.bufs.slice(bufN)].filter(s => s.t !== undefined);
+  assert.deepStrictEqual(started, []);
+  assert.ok(!stepsOf(r.oscs.slice(oscN), t0).includes(4));
+});
+
+test('techno: a voice is not started at a grid time the clock has already passed', () => {
+  const r = rig();
+  r.run('sndUnlock()');
+  r.at(0); r.tick();
+  r.setCost(6); // each node creation costs 6 ms: the step crosses its boundary while it is built
+  const t0 = r.run('tecT0');
+  const oscN = r.oscs.length, bufN = r.bufs.length;
+  r.at((t0 + 4 * STEP) * 1000 - 10); r.tick(); // 10 ms ahead: inside the window and past the margin
+  const made = [...r.oscs.slice(oscN), ...r.bufs.slice(bufN)];
+  assert.ok(made.length > 0, 'the step was attempted');
+  assert.ok(made.every(s => s.t === undefined), 'nothing was started after its grid time passed');
 });
 
 test('techno: muting between ticks drops the queue and stops every scheduled source at once', () => {
@@ -165,19 +193,18 @@ test('techno: muting between ticks drops the queue and stops every scheduled sou
   const total = r.oscs.length + r.bufs.length;
   r.at(325); r.tick(); // no timer left: nothing new
   assert.strictEqual(r.oscs.length + r.bufs.length, total);
-  // Volume 0 is the same cut, and unmuting or raising the volume wakes the grid on its next step.
+  // Unmuting wakes the grid at once; volume 0 is the same cut.
+  const before = r.oscs.length + r.bufs.length;
   r.run('sndSet({ muted: false })');
   assert.notStrictEqual(r.run('tecTimer'), null, 'timer back');
+  const fresh = [...r.oscs, ...r.bufs].slice(before);
+  assert.ok(fresh.length > 0, 'the grid resumes at once');
+  assert.ok(fresh.every(o => o.t >= cutAt - 1e-9), 'nothing replayed from before the mute');
+  assert.ok(onGrid(fresh, r.run('tecT0')), 'still on the same grid phase');
   r.run('sndSet({ volume: 0 })');
   assert.strictEqual(r.run('tecTimer'), null, 'volume 0 cuts too');
   r.run('sndSet({ volume: 33 })');
   assert.notStrictEqual(r.run('tecTimer'), null, 'timer back');
-  const before = r.oscs.length + r.bufs.length;
-  r.at(325); r.tick();
-  const fresh = [...r.oscs, ...r.bufs].slice(before);
-  assert.ok(fresh.length > 0, 'the grid resumes');
-  assert.ok(fresh.every(o => o.t >= SPEED(325) - 1e-9), 'nothing replayed from before the mute');
-  assert.ok(onGrid(fresh, r.run('tecT0')), 'still on the same grid phase');
 });
 
 test('techno: suspending the context cuts at once, resuming wakes it again', () => {
@@ -258,15 +285,22 @@ test('both techno themes take a poll that lands before the resume handler', () =
   for (const theme of ['techno', 'techno-lite']) {
     const r = rig({ theme });
     r.run('sndUnlock()');
+    r.at(500);
     r.run("sndCtx.state = 'suspended'; sndCtx.onstatechange()");
     r.ctx.__st = { entries: [], sessions: [{ key: 's1', provider: 'claude', running: true }] };
     r.run('soundTick(__st)'); // the poll memory is primed while suspended
+    r.at(555);
     r.run("sndCtx.state = 'running'"); // resumed, but the queued statechange has not run yet
     r.ctx.__st = { entries: [], sessions: [{ key: 's1', provider: 'claude', running: false }] };
     r.run('soundTick(__st)');
     if (theme === 'techno') {
       assert.notStrictEqual(r.run('tecTimer'), null, theme + ': scheduler resumed before dispatch');
       assert.strictEqual(r.run('tecQueue.length'), 1, theme + ': done event accepted');
+      // The first scheduler callback after that poll must still sound the chime on its step.
+      r.at(580); r.tick();
+      assert.strictEqual(r.oscs.filter(o => o.type === 'sawtooth').length, 1, theme + ': first chime note scheduled');
+      assert.strictEqual(r.run('tecQueue.length'), 0);
+      assert.ok(r.run('tecPending.length') > 0, theme + ': the rest of the motif is still queued');
     } else {
       assert.ok(r.oscs.length >= 6, theme + ': done chime scheduled');
     }
