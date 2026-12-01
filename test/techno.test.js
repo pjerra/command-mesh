@@ -107,6 +107,41 @@ test('techno: a late scheduler callback skips the missed steps instead of playin
   assert.strictEqual(r.run('tecHushed'), false);
 });
 
+test('techno: a callback that lands just past a grid step starts nothing before the clock', () => {
+  const r = rig();
+  r.run('sndUnlock()');
+  const t0 = r.run('tecT0');
+  // Irregular intervals: several land 1-4 ms after a step boundary (103, 220.2, 571.8 ms).
+  const times = [0, 25, 61, 103, 140, 178, 200, 220.2, 250, 300, 355, 400, 470, 520, 571.8, 600, 666, 700, 760, 800, 850, 900, 950, 1000, 1050, 1100, 1150, 1200];
+  let total = 0;
+  for (const ms of times) {
+    const before = SPEED(ms), oscN = r.oscs.length, bufN = r.bufs.length;
+    r.at(ms); r.tick();
+    const fresh = [...r.oscs.slice(oscN), ...r.bufs.slice(bufN)];
+    total += fresh.length;
+    assert.ok(fresh.every(s => s.t >= before - 1e-9), 'no note starts before the tick that scheduled it (' + ms + ' ms)');
+    assert.ok(onGrid(fresh, t0), 'every note stays on the grid (' + ms + ' ms)');
+  }
+  assert.ok(total > 10);
+  assert.strictEqual(r.run('tecT0'), t0, 'the grid origin never moves');
+});
+
+test('techno: a suspension the scheduler sees first still wakes when the context resumes', () => {
+  const r = rig();
+  r.run('sndUnlock()');
+  r.at(100); r.tick();
+  // The scheduler tick notices the suspended context before any statechange handler has run.
+  r.run("sndCtx.state = 'suspended'");
+  r.at(125); r.tick();
+  assert.strictEqual(r.run('tecTimer'), null);
+  assert.strictEqual(r.run('sndSilent'), true, 'the shell knows it is silent');
+  // Both handlers now observe a running context: the first must still wake the theme.
+  r.run("sndCtx.state = 'running'; sndCtx.onstatechange(); sndCtx.onstatechange()");
+  assert.strictEqual(r.run('tecHushed'), false);
+  assert.notStrictEqual(r.run('tecTimer'), null);
+  assert.strictEqual(r.timers.size, 1, 'exactly one scheduler');
+});
+
 test('techno: muting between ticks drops the queue and stops every scheduled source at once', () => {
   const r = rig();
   r.run('sndUnlock()');
