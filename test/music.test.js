@@ -186,7 +186,7 @@ function rig(stored) {
   vm.createContext(ctx);
   vm.runInContext(require('../lib/sound-client').source, ctx);
   vm.runInContext('sndTrace = __trace; sndEnsure();', ctx);
-  assert.strictEqual(vm.runInContext('sndActive && sndActive.id', ctx), (stored && stored.theme) || 'classic');
+  assert.strictEqual(vm.runInContext('sndActive && sndActive.id', ctx), (stored && stored.theme) || 'techno');
   return { ctx, oscs, notes, run: code => vm.runInContext(code, ctx) };
 }
 
