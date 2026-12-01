@@ -48,7 +48,7 @@ function rig(stored) {
   const run = code => vm.runInContext(code, ctx);
   const at = ms => { ctx.__ms = ms; run('sndCtx.currentTime = ' + ms / 1000); };
   const tick = () => { for (const f of [...timers.values()]) f(); };
-  return { run, at, tick, oscs, bufs, gains, timers, els };
+  return { run, at, tick, oscs, bufs, gains, timers, els, ctx };
 }
 
 const STEP = 60 / 128 / 4;
@@ -252,4 +252,27 @@ test('techno lite: mute cuts every hit it scheduled ahead at once, nothing is le
   assert.strictEqual(r.run('tltIn'), null);
   assert.strictEqual(r.run('tltSrcs.length'), 0);
   assert.ok(stoppedBefore(pending, switchedAt));
+});
+
+test('both techno themes take a poll that lands before the resume handler', () => {
+  for (const theme of ['techno', 'techno-lite']) {
+    const r = rig({ theme });
+    r.run('sndUnlock()');
+    r.run("sndCtx.state = 'suspended'; sndCtx.onstatechange()");
+    r.ctx.__st = { entries: [], sessions: [{ key: 's1', provider: 'claude', running: true }] };
+    r.run('soundTick(__st)'); // the poll memory is primed while suspended
+    r.run("sndCtx.state = 'running'"); // resumed, but the queued statechange has not run yet
+    r.ctx.__st = { entries: [], sessions: [{ key: 's1', provider: 'claude', running: false }] };
+    r.run('soundTick(__st)');
+    if (theme === 'techno') {
+      assert.notStrictEqual(r.run('tecTimer'), null, theme + ': scheduler resumed before dispatch');
+      assert.strictEqual(r.run('tecQueue.length'), 1, theme + ': done event accepted');
+    } else {
+      assert.ok(r.oscs.length >= 6, theme + ': done chime scheduled');
+    }
+    const played = r.oscs.length + r.bufs.length;
+    r.run('sndCtx.onstatechange(); sndCtx.onstatechange()');
+    assert.strictEqual(r.oscs.length + r.bufs.length, played, theme + ': nothing replayed');
+    assert.strictEqual(r.timers.size, theme === 'techno' ? 1 : 0);
+  }
 });
